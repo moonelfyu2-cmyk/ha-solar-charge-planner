@@ -1,0 +1,82 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "太阳能充电计划",
+        "data": {
+          "soc": "电池 SoC",
+          "charge_power": "AC 充电功率",
+          "backup_reserve": "Backup Reserve Level",
+          "max_charge": "充电上限",
+          "pv_sensors": "太阳能发电功率（可多选）",
+          "grid_sensors": "电表功率（可多选）",
+          "grid_signed": "电表带方向（买电为正）",
+          "forecast": "今天的发电预报（带 watts 属性）",
+          "ac_in": "电池 AC 输入功率",
+          "ac_out": "电池 AC 输出功率",
+          "notify_service": "通知服务（notify.xxx）",
+          "capacity_wh": "电池容量 (Wh)",
+          "efficiency": "充电效率",
+          "forecast_margin": "预报余量系数",
+          "min_power": "最低充电功率 (W)",
+          "max_power": "最高充电功率 (W)",
+          "start_surplus": "开始充电所需余电 (W)",
+          "base_load": "家庭基础负载 (W)",
+          "ev_power": "电动车充电功率 (W)",
+          "sunny_wh": "晴天阈值 8:30-13:30 (Wh)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "太阳能充电计划",
+        "data": {
+          "soc": "电池 SoC",
+          "charge_power": "AC 充电功率",
+          "backup_reserve": "Backup Reserve Level",
+          "max_charge": "充电上限",
+          "pv_sensors": "太阳能发电功率（可多选）",
+          "grid_sensors": "电表功率（可多选）",
+          "grid_signed": "电表带方向（买电为正）",
+          "forecast": "今天的发电预报（带 watts 属性）",
+          "ac_in": "电池 AC 输入功率",
+          "ac_out": "电池 AC 输出功率",
+          "notify_service": "通知服务（notify.xxx）",
+          "capacity_wh": "电池容量 (Wh)",
+          "efficiency": "充电效率",
+          "forecast_margin": "预报余量系数",
+          "min_power": "最低充电功率 (W)",
+          "max_power": "最高充电功率 (W)",
+          "start_surplus": "开始充电所需余电 (W)",
+          "base_load": "家庭基础负载 (W)",
+          "ev_power": "电动车充电功率 (W)",
+          "sunny_wh": "晴天阈值 8:30-13:30 (Wh)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "enabled": {
+        "name": "启用"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "模式",
+        "state": {
+          "auto": "自动",
+          "sunny": "晴天",
+          "cloudy": "阴天"
+        }
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "状态"
+      }
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Solar Charge Planner",
+        "data": {
+          "soc": "Battery SoC",
+          "charge_power": "AC charging power",
+          "backup_reserve": "Backup reserve level",
+          "max_charge": "Max charge level",
+          "pv_sensors": "PV power sensors",
+          "grid_sensors": "Grid meter power sensors",
+          "grid_signed": "Meter is signed (positive = import)",
+          "forecast": "Solar forecast today (with watts attribute)",
+          "ac_in": "Battery AC input power",
+          "ac_out": "Battery AC output power",
+          "notify_service": "Notify service (notify.xxx)",
+          "capacity_wh": "Capacity (Wh)",
+          "efficiency": "Charging efficiency",
+          "forecast_margin": "Forecast margin",
+          "min_power": "Minimum charge power (W)",
+          "max_power": "Maximum charge power (W)",
+          "start_surplus": "Surplus needed to start (W)",
+          "base_load": "House base load (W)",
+          "ev_power": "EV charging power (W)",
+          "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Solar Charge Planner",
+        "data": {
+          "soc": "Battery SoC",
+          "charge_power": "AC charging power",
+          "backup_reserve": "Backup reserve level",
+          "max_charge": "Max charge level",
+          "pv_sensors": "PV power sensors",
+          "grid_sensors": "Grid meter power sensors",
+          "grid_signed": "Meter is signed (positive = import)",
+          "forecast": "Solar forecast today (with watts attribute)",
+          "ac_in": "Battery AC input power",
+          "ac_out": "Battery AC output power",
+          "notify_service": "Notify service (notify.xxx)",
+          "capacity_wh": "Capacity (Wh)",
+          "efficiency": "Charging efficiency",
+          "forecast_margin": "Forecast margin",
+          "min_power": "Minimum charge power (W)",
+          "max_power": "Maximum charge power (W)",
+          "start_surplus": "Surplus needed to start (W)",
+          "base_load": "House base load (W)",
+          "ev_power": "EV charging power (W)",
+          "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "enabled": {
+        "name": "Enabled"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "auto": "Auto",
+          "sunny": "Sunny",
+          "cloudy": "Cloudy"
+        }
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status"
+      }
+    }
+  }
+}

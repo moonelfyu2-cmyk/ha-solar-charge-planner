@@ -1,0 +1,12 @@
+{
+  "domain": "solar_charge_planner",
+  "name": "Solar Charge Planner",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/YOUR_NAME/ha-solar-charge-planner",
+  "integration_type": "helper",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/YOUR_NAME/ha-solar-charge-planner/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

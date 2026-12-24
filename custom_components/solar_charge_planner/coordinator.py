@@ -1,0 +1,209 @@
+"""Reads entities once a minute and writes charge power / backup reserve."""
+from __future__ import annotations
+
+import logging
+from collections import deque
+from datetime import datetime, time, timedelta
+from math import floor
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+from .const import *  # noqa: F403
+from .logic import (SurplusController, correction_factor, forecast_wh, grid_power_plan,
+                    in_window, signed_grid)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class Planner:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.conf = {**entry.data, **entry.options}
+        self.cfg = {key: self.conf.get(key, value) for key, value in DEFAULTS.items()}
+        self.enabled = False
+        self.override = "auto"
+        self.mode: str | None = None
+        self.data: dict = {"status": "disabled"}
+        self.listeners: list = []
+        self._day = None
+        self._plan_key = None
+        self._plan_power = None
+        self._hold = None
+        self._surplus = SurplusController()
+        self._pv_history: deque = deque(maxlen=120)
+        self._surplus_history: deque = deque(maxlen=3)
+        self._base_load = self.cfg["base_load"]
+
+    def start(self) -> None:
+        self.entry.async_on_unload(
+            async_track_time_interval(self.hass, self.tick, timedelta(minutes=1)))
+
+    # ---- reading -------------------------------------------------------
+    def _num(self, entity_id) -> float | None:
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is None:
+            return None
+        try:
+            value = float(state.state)
+        except ValueError:
+            return None
+        unit = state.attributes.get("unit_of_measurement")
+        return value * 1000 if unit == "kW" else value
+
+    def _sum(self, ids) -> list[float] | None:
+        values = [self._num(i) for i in ids]
+        return None if any(v is None for v in values) else values
+
+    def _forecast(self) -> list:
+        state = self.hass.states.get(self.conf[CONF_FORECAST])
+        watts = state.attributes.get("watts") if state else None
+        points = []
+        for key, value in (watts or {}).items():
+            at = key if isinstance(key, datetime) else dt_util.parse_datetime(str(key))
+            if at:
+                points.append((dt_util.as_local(at), float(value)))
+        return points
+
+    # ---- decisions -----------------------------------------------------
+    async def _decide_mode(self, now: datetime) -> None:
+        points = self._forecast()
+        if not points and now.time() < time(7, 15):
+            return  # forecast may still be loading
+        start, end = (now.replace(hour=t.hour, minute=t.minute, second=0) for t in SUN_WINDOW)
+        energy = forecast_wh(points, start, end)
+        self.mode = "sunny" if energy >= self.cfg["sunny_wh"] else "cloudy"
+        self.data["forecast_window_kwh"] = round(energy / 1000, 1)
+        service = self.conf.get(CONF_NOTIFY)
+        if service and self.override == "auto":
+            ev = "8:30-13:30" if self.mode == "sunny" else "11:00-13:00"
+            text = f"今天按{'晴天' if self.mode == 'sunny' else '阴天'}运行，电动车请设 {ev}。"
+            text += f"预测 {energy / 1000:.1f} kWh。" if points else "没有取到预报。"
+            domain, name = service.split(".", 1)
+            await self._call(domain, name, {"title": "充电计划", "message": text})
+
+    def _estimate_surplus(self, now, mode, pv: float, grid: list[float]) -> float:
+        charge_now = 0.0
+        if self._surplus.charging:
+            charge_now = self._num(self.conf[CONF_POWER]) or 0.0
+        ac_in = self._num(self.conf.get(CONF_AC_IN))
+        ac_out = self._num(self.conf.get(CONF_AC_OUT))
+        if ac_in is not None and ac_out is not None:
+            charge_now = max(0.0, ac_in - ac_out)
+        if self.conf.get(CONF_SIGNED):
+            net = sum(grid)
+        else:
+            ev = self.cfg["ev_power"] if in_window(now.time(), EV_WINDOWS[mode]) else 0
+            net = signed_grid([abs(g) for g in grid], pv, charge_now, self._base_load + ev)
+            load = pv + net - charge_now - ev
+            if 0 <= load <= 3000:
+                self._base_load = 0.95 * self._base_load + 0.05 * load
+        self.data["grid_w"] = round(net)
+        return charge_now - net
+
+    def _plan_grid(self, now, mode, soc, max_soc) -> int:
+        points = self._forecast()
+        past = now - timedelta(hours=2)
+        actual = sum(w for at, w in self._pv_history if at >= past) / 60
+        samples = [at for at, _ in self._pv_history if at >= past]
+        k = 1.0
+        if len(samples) >= 60:
+            k = correction_factor(actual, forecast_wh(points, samples[0], now))
+
+        def usable(_at, watts):
+            value = min(self.cfg["max_power"], watts * k - self._base_load)
+            return value if value >= self.cfg["min_power"] else 0
+
+        pv_wh = 0.0
+        for window in SURPLUS_WINDOWS[mode]:
+            if window[0] >= GRID_WINDOW[1]:
+                start, end = (now.replace(hour=t.hour, minute=t.minute, second=0) for t in window)
+                pv_wh += forecast_wh(points, start, end, usable)
+        end = now.replace(hour=GRID_WINDOW[1].hour, minute=GRID_WINDOW[1].minute, second=0)
+        hours = (end - now).total_seconds() / 3600
+        self.data.update(correction=round(k, 2), afternoon_surplus_wh=round(pv_wh))
+        return grid_power_plan(soc, max_soc, pv_wh, hours, self.cfg)
+
+    # ---- writing -------------------------------------------------------
+    async def _call(self, domain, service, data) -> None:
+        try:
+            await self.hass.services.async_call(domain, service, data, blocking=True)
+        except Exception as err:  # keep the loop alive, retry next minute
+            _LOGGER.warning("%s.%s failed: %s", domain, service, err)
+
+    async def _set(self, entity_id, value, tolerance=0) -> None:
+        state = self.hass.states.get(entity_id)
+        current = self._num(entity_id)
+        if state is None or current is None:
+            return
+        value = max(state.attributes.get("min", value), min(state.attributes.get("max", value), value))
+        if abs(current - value) > tolerance:
+            await self._call("number", "set_value", {"entity_id": entity_id, "value": value})
+
+    # ---- main loop -----------------------------------------------------
+    async def tick(self, now: datetime | None = None) -> None:
+        now = dt_util.as_local(now) if now else dt_util.now()
+        if self._day != now.date():
+            self._day, self.mode, self._plan_key = now.date(), None, None
+            self._hold = None
+            self._surplus.reset()
+        pv = self._sum(self.conf[CONF_PV])
+        if pv is not None:
+            self._pv_history.append((now, sum(pv)))
+        if self.mode is None and now.time() >= DECIDE_AT:
+            await self._decide_mode(now)
+        await self._control(now, pv)
+        for listener in self.listeners:
+            listener()
+
+    async def _control(self, now, pv) -> None:
+        mode = self.override if self.override != "auto" else self.mode
+        soc = self._num(self.conf[CONF_SOC])
+        max_soc = self._num(self.conf[CONF_MAX_SOC])
+        self.data.update(mode=mode, target_w=None)
+        if not self.enabled or mode is None or soc is None or max_soc is None:
+            self.data["status"] = "disabled" if not self.enabled else "waiting"
+            self._surplus.reset()
+            self._hold = None
+            return
+
+        if in_window(now.time(), GRID_WINDOW):
+            # The EcoFlow app schedule does the charging; only set the power.
+            self._surplus.reset()
+            self._hold = None
+            if self._plan_key != (now.hour, mode):
+                self._plan_key = (now.hour, mode)
+                self._plan_power = self._plan_grid(now, mode, soc, max_soc)
+            self.data.update(status="grid", target_w=self._plan_power)
+            await self._set(self.conf[CONF_POWER], self._plan_power)
+            return
+
+        power = None
+        grid = self._sum(self.conf[CONF_GRID])
+        active = any(in_window(now.time(), w) for w in SURPLUS_WINDOWS[mode])
+        if active and pv is not None and grid is not None and soc < max_soc:
+            self._surplus_history.append(self._estimate_surplus(now, mode, sum(pv), grid))
+            surplus = sum(self._surplus_history) / len(self._surplus_history)
+            self.data["surplus_w"] = round(surplus)
+            power = self._surplus.update(now, surplus, self.cfg)
+        else:
+            self._surplus.reset()
+            self._surplus_history.clear()
+
+        if power is not None:
+            self._hold = None
+            self.data.update(status="surplus", target_w=power)
+            await self._set(self.conf[CONF_POWER], power, tolerance=30)
+            await self._set(self.conf[CONF_RESERVE], max_soc)
+        else:
+            if self._hold is None:
+                self._hold = floor(soc)
+            self.data["status"] = "stopped"
+            await self._set(self.conf[CONF_RESERVE], self._hold)
+
+    @callback
+    def add_listener(self, listener) -> None:
+        self.listeners.append(listener)
