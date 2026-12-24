@@ -25,6 +25,9 @@ CONF_SIGNED = "grid_signed"
 CONF_AC_IN = "ac_in"
 CONF_AC_OUT = "ac_out"
 CONF_NOTIFY = "notify_service"
+CONF_BATTERY_LEG = "battery_leg"
+
+SAMPLE_SECONDS = 20
 
 DEFAULTS = {
     "capacity_wh": 858,
@@ -33,7 +36,8 @@ DEFAULTS = {
     "min_power": 80,
     "max_power": 650,
     "start_surplus": 150,
-    "base_load": 300,
+    "base_load": 120,
     "ev_power": 1600,
     "sunny_wh": 6000,
+    "battery_leg": 1,  # which grid sensor (1, 2) the battery is on, 0 = unknown
 }

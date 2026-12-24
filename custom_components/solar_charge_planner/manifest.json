@@ -3,10 +3,10 @@
   "name": "Solar Charge Planner",
   "codeowners": [],
   "config_flow": true,
-  "documentation": "https://github.com/YOUR_NAME/ha-solar-charge-planner",
+  "documentation": "https://github.com/moonelfyu2-cmyk/solar_charge_planner",
   "integration_type": "helper",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/YOUR_NAME/ha-solar-charge-planner/issues",
+  "issue_tracker": "https://github.com/moonelfyu2-cmyk/solar_charge_planner/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

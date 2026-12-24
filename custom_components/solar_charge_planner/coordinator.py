@@ -1,4 +1,4 @@
-"""Reads entities once a minute and writes charge power / backup reserve."""
+"""Reads entities every 20 seconds and writes charge power / backup reserve."""
 from __future__ import annotations
 
 import logging
@@ -12,7 +12,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import *  # noqa: F403
-from .logic import (SurplusController, correction_factor, forecast_wh, grid_power_plan,
+from .logic import (DirectionDetector, SurplusController, correction_factor, forecast_wh, grid_power_plan,
                     in_window, signed_grid)
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,13 +34,17 @@ class Planner:
         self._plan_power = None
         self._hold = None
         self._surplus = SurplusController()
-        self._pv_history: deque = deque(maxlen=120)
-        self._surplus_history: deque = deque(maxlen=3)
+        self._pv_history: deque = deque(maxlen=360)
+        self._surplus_history: deque = deque(maxlen=9)  # 3 minutes
         self._base_load = self.cfg["base_load"]
+        self._detectors = [DirectionDetector() for _ in self.conf[CONF_GRID]]
+        self._written: dict = {}
+        self._net = None
+        self._charge_now = 0.0
 
     def start(self) -> None:
         self.entry.async_on_unload(
-            async_track_time_interval(self.hass, self.tick, timedelta(minutes=1)))
+            async_track_time_interval(self.hass, self.tick, timedelta(seconds=SAMPLE_SECONDS)))
 
     # ---- reading -------------------------------------------------------
     def _num(self, entity_id) -> float | None:
@@ -85,32 +89,52 @@ class Planner:
             domain, name = service.split(".", 1)
             await self._call(domain, name, {"title": "充电计划", "message": text})
 
-    def _estimate_surplus(self, now, mode, pv: float, grid: list[float]) -> float:
-        charge_now = 0.0
-        if self._surplus.charging:
-            charge_now = self._num(self.conf[CONF_POWER]) or 0.0
+    def _measure(self, now, mode, soc, max_soc, pv, grid) -> None:
+        """Update charge power and signed grid power on every sample."""
+        charge = 0.0
+        app_charging = (in_window(now.time(), GRID_WINDOW) and soc is not None
+                        and max_soc is not None and soc < max_soc)
+        if self._surplus.charging or app_charging:
+            charge = self._num(self.conf[CONF_POWER]) or 0.0
         ac_in = self._num(self.conf.get(CONF_AC_IN))
         ac_out = self._num(self.conf.get(CONF_AC_OUT))
         if ac_in is not None and ac_out is not None:
-            charge_now = max(0.0, ac_in - ac_out)
+            charge = max(0.0, ac_in - ac_out)
+        self._charge_now = charge
+        self._net = None
+        if pv is None or grid is None:
+            return
         if self.conf.get(CONF_SIGNED):
-            net = sum(grid)
-        else:
-            ev = self.cfg["ev_power"] if in_window(now.time(), EV_WINDOWS[mode]) else 0
-            net = signed_grid([abs(g) for g in grid], pv, charge_now, self._base_load + ev)
-            load = pv + net - charge_now - ev
-            if 0 <= load <= 3000:
-                self._base_load = 0.95 * self._base_load + 0.05 * load
-        self.data["grid_w"] = round(net)
-        return charge_now - net
+            self._net = sum(grid)
+            return
+
+        meters = [abs(g) for g in grid]
+        legs = pv if len(pv) == len(meters) else [sum(pv) / len(meters)] * len(meters)
+        signs = []
+        for i, detector in enumerate(self._detectors):
+            own = charge if self.cfg["battery_leg"] == i + 1 else 0.0
+            signs.append(detector.update(now, meters[i], legs[i], own))
+        ev = 0
+        if mode and in_window(now.time(), EV_WINDOWS[mode]):
+            ev = self.cfg["ev_power"]
+        if None not in signs:
+            self._net = sum(s * m for s, m in zip(signs, meters))
+            self.data["direction_source"] = "correlation"
+        else:  # fall back to the house-load guess
+            self._net = signed_grid(meters, sum(pv), charge, self._base_load + ev)
+            self.data["direction_source"] = "load_guess"
+        self.data["leg_signs"] = signs
+        load = sum(pv) + self._net - charge - ev
+        if None not in signs and 0 <= load <= 1500:  # learn only from measured directions
+            self._base_load = 0.99 * self._base_load + 0.01 * load
 
     def _plan_grid(self, now, mode, soc, max_soc) -> int:
         points = self._forecast()
         past = now - timedelta(hours=2)
-        actual = sum(w for at, w in self._pv_history if at >= past) / 60
+        actual = sum(w for at, w in self._pv_history if at >= past) * SAMPLE_SECONDS / 3600
         samples = [at for at, _ in self._pv_history if at >= past]
         k = 1.0
-        if len(samples) >= 60:
+        if len(samples) >= 180:
             k = correction_factor(actual, forecast_wh(points, samples[0], now))
 
         def usable(_at, watts):
@@ -140,7 +164,13 @@ class Planner:
         if state is None or current is None:
             return
         value = max(state.attributes.get("min", value), min(state.attributes.get("max", value), value))
+        now = dt_util.utcnow()
+        last = self._written.get(entity_id)
+        # At most one command per minute, unless the value we want has changed a lot.
+        if last and now - last[0] < timedelta(seconds=60) and abs(last[1] - value) <= tolerance:
+            return
         if abs(current - value) > tolerance:
+            self._written[entity_id] = (now, value)
             await self._call("number", "set_value", {"entity_id": entity_id, "value": value})
 
     # ---- main loop -----------------------------------------------------
@@ -155,6 +185,14 @@ class Planner:
             self._pv_history.append((now, sum(pv)))
         if self.mode is None and now.time() >= DECIDE_AT:
             await self._decide_mode(now)
+        # Never show values left over from an earlier sample.
+        for key in ("surplus_w", "grid_w", "target_w", "direction_source", "leg_signs"):
+            self.data[key] = None
+        mode = self.override if self.override != "auto" else self.mode
+        self._measure(now, mode, self._num(self.conf[CONF_SOC]),
+                      self._num(self.conf[CONF_MAX_SOC]), pv, self._sum(self.conf[CONF_GRID]))
+        if self._net is not None:
+            self.data["grid_w"] = round(self._net)
         await self._control(now, pv)
         for listener in self.listeners:
             listener()
@@ -163,7 +201,7 @@ class Planner:
         mode = self.override if self.override != "auto" else self.mode
         soc = self._num(self.conf[CONF_SOC])
         max_soc = self._num(self.conf[CONF_MAX_SOC])
-        self.data.update(mode=mode, target_w=None)
+        self.data["mode"] = mode
         if not self.enabled or mode is None or soc is None or max_soc is None:
             self.data["status"] = "disabled" if not self.enabled else "waiting"
             self._surplus.reset()
@@ -182,11 +220,10 @@ class Planner:
             return
 
         power = None
-        grid = self._sum(self.conf[CONF_GRID])
         active = any(in_window(now.time(), w) for w in SURPLUS_WINDOWS[mode])
-        if active and pv is not None and grid is not None and soc < max_soc:
-            self._surplus_history.append(self._estimate_surplus(now, mode, sum(pv), grid))
-            surplus = sum(self._surplus_history) / len(self._surplus_history)
+        if active and self._net is not None and soc < max_soc:
+            self._surplus_history.append(self._charge_now - self._net)
+            surplus = sorted(self._surplus_history)[len(self._surplus_history) // 2]  # median
             self.data["surplus_w"] = round(surplus)
             power = self._surplus.update(now, surplus, self.cfg)
         else:

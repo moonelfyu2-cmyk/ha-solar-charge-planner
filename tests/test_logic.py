@@ -36,3 +36,30 @@ def test_hysteresis():
     assert c.update(T + timedelta(minutes=3), 405, CFG) == 400
     assert c.update(T + timedelta(minutes=4), 0, CFG) == 80
     assert c.update(T + timedelta(minutes=9), 0, CFG) is None
+
+
+def run_detector(meter_of_pv, spikes=()):
+    import random
+    random.seed(1)
+    d = logic.DirectionDetector()
+    seen = []
+    for i in range(180):  # one hour at 20 s, PV per leg rising 200 -> 740 W
+        pv = 200 + 3 * i
+        m = meter_of_pv(pv) + random.uniform(-10, 10) + (900 if i in spikes else 0)
+        seen.append(d.update(T + timedelta(seconds=20 * i), abs(m), pv))
+    return seen
+
+
+def test_detects_export_and_import():
+    assert run_detector(lambda pv: pv - 60)[-1] == -1
+    assert run_detector(lambda pv: 900 - pv)[-1] == 1
+
+
+def test_short_load_pulses_are_filtered():
+    seen = run_detector(lambda pv: pv - 60, spikes={60, 61, 100, 140})
+    assert set(seen[60:]) == {-1}
+
+
+def test_long_load_step_is_not_trusted():
+    seen = run_detector(lambda pv: pv - 60, spikes=set(range(90, 120)))
+    assert seen[89] == -1 and seen[100] != -1 and seen[-1] == -1

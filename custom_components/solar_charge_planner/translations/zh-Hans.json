@@ -23,7 +23,8 @@
           "start_surplus": "开始充电所需余电 (W)",
           "base_load": "家庭基础负载 (W)",
           "ev_power": "电动车充电功率 (W)",
-          "sunny_wh": "晴天阈值 8:30-13:30 (Wh)"
+          "sunny_wh": "晴天阈值 8:30-13:30 (Wh)",
+          "battery_leg": "电池接在第几路电表上（0=不知道）"
         }
       }
     }
@@ -52,7 +53,8 @@
           "start_surplus": "开始充电所需余电 (W)",
           "base_load": "家庭基础负载 (W)",
           "ev_power": "电动车充电功率 (W)",
-          "sunny_wh": "晴天阈值 8:30-13:30 (Wh)"
+          "sunny_wh": "晴天阈值 8:30-13:30 (Wh)",
+          "battery_leg": "电池接在第几路电表上（0=不知道）"
         }
       }
     }
@@ -76,6 +78,18 @@
     "sensor": {
       "status": {
         "name": "状态"
+      },
+      "mode": {
+        "name": "当前模式"
+      },
+      "target_w": {
+        "name": "目标功率"
+      },
+      "surplus_w": {
+        "name": "余电"
+      },
+      "grid_w": {
+        "name": "电表功率（买电为正）"
       }
     }
   }

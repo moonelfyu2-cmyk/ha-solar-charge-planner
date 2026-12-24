@@ -23,7 +23,8 @@
           "start_surplus": "Surplus needed to start (W)",
           "base_load": "House base load (W)",
           "ev_power": "EV charging power (W)",
-          "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)"
+          "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)",
+          "battery_leg": "Grid sensor number the battery is on (0 = unknown)"
         }
       }
     }
@@ -52,7 +53,8 @@
           "start_surplus": "Surplus needed to start (W)",
           "base_load": "House base load (W)",
           "ev_power": "EV charging power (W)",
-          "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)"
+          "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)",
+          "battery_leg": "Grid sensor number the battery is on (0 = unknown)"
         }
       }
     }
@@ -76,6 +78,18 @@
     "sensor": {
       "status": {
         "name": "Status"
+      },
+      "mode": {
+        "name": "Mode in use"
+      },
+      "target_w": {
+        "name": "Target power"
+      },
+      "surplus_w": {
+        "name": "Surplus"
+      },
+      "grid_w": {
+        "name": "Grid power (positive = import)"
       }
     }
   }

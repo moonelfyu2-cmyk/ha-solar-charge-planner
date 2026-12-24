@@ -97,3 +97,61 @@ class SurplusController:
         if not self.charging:
             return None
         return int(min(cfg["max_power"], max(cfg["min_power"], floor(surplus / 10) * 10)))
+
+
+class DirectionDetector:
+    """Direction of ONE unsigned meter leg, from how it follows generation.
+
+    x = PV of this leg - battery charging on this leg.
+    Exporting: meter = x - load, so meter moves WITH x.
+    Importing: meter = load - x, so meter moves AGAINST x.
+    sign is +1 (import), -1 (export) or None (unknown).
+    """
+
+    MEDIAN = 5            # samples (100 s at 20 s), removes short load pulses
+    MIN_DX = 40           # W of change needed before a comparison means anything
+    LOAD_STEP = 120       # W jump not explained by x: the load changed
+    NEAR_ZERO = 40        # W: direction can flip here
+    MAX_AGE = timedelta(minutes=15)
+
+    def __init__(self) -> None:
+        self.sign: int | None = None
+        self._raw: list = []
+        self._votes: list = []
+        self._anchor = None  # (time, x, meter)
+        self._last = None    # (x, meter)
+        self._saved = None   # (sign, meter) from before a load step
+
+    def update(self, now: datetime, meter: float, pv: float, charge: float = 0.0) -> int | None:
+        self._raw = (self._raw + [(pv - charge, meter)])[-self.MEDIAN:]
+        x, m = (sorted(v)[len(self._raw) // 2] for v in zip(*self._raw))
+        last, self._last = self._last, (x, m)
+
+        if m > pv + 50:  # cannot export more than the leg generates
+            self.sign, self._anchor = 1, (now, x, m)
+            return self.sign
+        if m < self.NEAR_ZERO:
+            self.sign, self._votes, self._anchor = None, [], None
+            return None
+        if last and abs((m - last[1])) - abs(x - last[0]) > self.LOAD_STEP:
+            if self._saved and abs(m - self._saved[1]) < max(60, 0.15 * m):
+                self.sign, self._saved = self._saved[0], None  # pulse ended
+            else:
+                if self.sign is not None:
+                    self._saved = (self.sign, last[1])
+                self.sign = None
+            self._votes, self._anchor = [], (now, x, m)
+            return self.sign
+        if self._anchor is None or now - self._anchor[0] > self.MAX_AGE:
+            self._anchor = (now, x, m)
+            return self.sign
+        dx, dm = x - self._anchor[1], m - self._anchor[2]
+        if abs(dx) >= self.MIN_DX:
+            ratio = dm / dx
+            if 0.6 <= abs(ratio) <= 1.4:
+                self._votes = (self._votes + [-1 if ratio > 0 else 1])[-5:]
+                total = sum(self._votes)
+                if len(self._votes) >= 3 and abs(total) >= 0.6 * len(self._votes):
+                    self.sign, self._saved = (1 if total > 0 else -1), None
+            self._anchor = (now, x, m)
+        return self.sign
