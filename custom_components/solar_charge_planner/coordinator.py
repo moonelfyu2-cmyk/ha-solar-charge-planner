@@ -41,6 +41,8 @@ class Planner:
         self._written: dict = {}
         self._net = None
         self._charge_now = 0.0
+        self._reserve_sent = False  # backup reserve command sent for this charge
+        self._off_sent = None  # when "backup reserve off" was last sent in this grid window
 
     def start(self) -> None:
         self.entry.async_on_unload(
@@ -152,26 +154,44 @@ class Planner:
         return grid_power_plan(soc, max_soc, pv_wh, hours, self.cfg)
 
     # ---- writing -------------------------------------------------------
-    async def _call(self, domain, service, data) -> None:
+    async def _call(self, domain, service, data) -> bool:
         try:
             await self.hass.services.async_call(domain, service, data, blocking=True)
+            return True
         except Exception as err:  # keep the loop alive, retry next minute
             _LOGGER.warning("%s.%s failed: %s", domain, service, err)
+            return False
 
-    async def _set(self, entity_id, value, tolerance=0) -> None:
+    async def _reserve_off(self) -> None:
+        """The app's scheduled charge only runs with backup reserve switched off."""
+        entity_id = self.conf.get(CONF_RESERVE_SWITCH)
+        if not entity_id:
+            self.data["warning"] = "no backup reserve switch configured: scheduled charge may not start"
+            return
+        now = dt_util.utcnow()
+        state = self.hass.states.get(entity_id)
+        # Always send once per window; repeat each minute while it still reads "on".
+        if self._off_sent and (now - self._off_sent < timedelta(seconds=60)
+                               or state is None or state.state != "on"):
+            return
+        if await self._call("switch", "turn_off", {"entity_id": entity_id}):
+            self._off_sent = now
+
+    async def _set(self, entity_id, value, tolerance=0, force=False) -> bool:
         state = self.hass.states.get(entity_id)
         current = self._num(entity_id)
         if state is None or current is None:
-            return
+            return False
         value = max(state.attributes.get("min", value), min(state.attributes.get("max", value), value))
         now = dt_util.utcnow()
         last = self._written.get(entity_id)
         # At most one command per minute, unless the value we want has changed a lot.
-        if last and now - last[0] < timedelta(seconds=60) and abs(last[1] - value) <= tolerance:
-            return
-        if abs(current - value) > tolerance:
+        if not force and last and now - last[0] < timedelta(seconds=60) and abs(last[1] - value) <= tolerance:
+            return False
+        if force or abs(current - value) > tolerance:
             self._written[entity_id] = (now, value)
-            await self._call("number", "set_value", {"entity_id": entity_id, "value": value})
+            return await self._call("number", "set_value", {"entity_id": entity_id, "value": value})
+        return False
 
     # ---- main loop -----------------------------------------------------
     async def tick(self, now: datetime | None = None) -> None:
@@ -202,20 +222,26 @@ class Planner:
         soc = self._num(self.conf[CONF_SOC])
         max_soc = self._num(self.conf[CONF_MAX_SOC])
         self.data["mode"] = mode
+        self.data.pop("warning", None)
+        if not in_window(now.time(), GRID_WINDOW):
+            self._off_sent = None
         if not self.enabled or mode is None or soc is None or max_soc is None:
             self.data["status"] = "disabled" if not self.enabled else "waiting"
             self._surplus.reset()
             self._hold = None
+            self._reserve_sent = False
             return
 
         if in_window(now.time(), GRID_WINDOW):
             # The EcoFlow app schedule does the charging; only set the power.
+            self._reserve_sent = False
             self._surplus.reset()
             self._hold = None
             if self._plan_key != (now.hour, mode):
                 self._plan_key = (now.hour, mode)
                 self._plan_power = self._plan_grid(now, mode, soc, max_soc)
             self.data.update(status="grid", target_w=self._plan_power)
+            await self._reserve_off()
             await self._set(self.conf[CONF_POWER], self._plan_power)
             return
 
@@ -234,8 +260,12 @@ class Planner:
             self._hold = None
             self.data.update(status="surplus", target_w=power)
             await self._set(self.conf[CONF_POWER], power, tolerance=30)
-            await self._set(self.conf[CONF_RESERVE], max_soc)
+            if not self._reserve_sent:
+                self._reserve_sent = await self._set(self.conf[CONF_RESERVE], max_soc, force=True)
+            else:
+                await self._set(self.conf[CONF_RESERVE], max_soc)
         else:
+            self._reserve_sent = False
             if self._hold is None:
                 self._hold = floor(soc)
             self.data["status"] = "stopped"

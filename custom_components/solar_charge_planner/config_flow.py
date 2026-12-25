@@ -22,6 +22,7 @@ def _schema(cur: dict) -> vol.Schema:
         key(vol.Required, CONF_POWER): _entity("number"),
         key(vol.Required, CONF_RESERVE): _entity("number"),
         key(vol.Required, CONF_MAX_SOC): _entity("number"),
+        key(vol.Optional, CONF_RESERVE_SWITCH): _entity("switch"),
         key(vol.Required, CONF_PV): _entity("sensor", True),
         key(vol.Required, CONF_GRID): _entity("sensor", True),
         vol.Required(CONF_SIGNED, default=cur.get(CONF_SIGNED, False)): selector.BooleanSelector(),
@@ -53,7 +54,7 @@ class PlannerOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if user_input is not None:
             # Optional fields cleared by the user must not fall back to old data.
-            for name in (CONF_AC_IN, CONF_AC_OUT, CONF_NOTIFY):
+            for name in (CONF_AC_IN, CONF_AC_OUT, CONF_NOTIFY, CONF_RESERVE_SWITCH):
                 user_input.setdefault(name, None)
             return self.async_create_entry(data=user_input)
         current = {**self.config_entry.data, **self.config_entry.options}

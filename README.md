@@ -3,13 +3,14 @@
 Home Assistant 自定义集成：按太阳能余电和发电预报控制便携电源充电。
 开发目标机型：EcoFlow RIVER 3 Max Plus（RIVER 3 Plus + EB600）。
 
-> 早期版本（0.2.0），尚未长期实机运行。请先观察几天。
+> 早期版本（0.3.0），尚未长期实机运行。请先观察几天。
 
 ## 前提
+- 上述插件的 Backup Reserve 开关关闭时需发送 `energy_backup_en = 0`：`river3.py` 中 `1 if value else None` 改为 `1 if value else 0`。
 - [hassio-ecoflow-cloud](https://github.com/moonelfyu2-cmyk/hassio-ecoflow-cloud)。
   该版本把 River 3 Plus 充电功率限制在 305 W，要用更高功率需自行修改上限。
 - [Open-Meteo Solar Forecast](https://github.com/rany2/ha-open-meteo-solar-forecast)
-- **EcoFlow App 中设置 11:00–13:00 定时充电**（本集成在此时段只调功率）。
+- **EcoFlow App 中设置 11:00–13:00 定时充电**（本集成在此时段关闭 Backup Reserve 并调功率，请在选项中选择该开关）。
 
 ## 逻辑
 | | 晴天 | 阴天 |
