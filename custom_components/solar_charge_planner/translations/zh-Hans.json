@@ -24,8 +24,7 @@
           "base_load": "家庭基础负载 (W)",
           "ev_power": "电动车充电功率 (W)",
           "sunny_wh": "晴天阈值 8:30-13:30 (Wh)",
-          "battery_leg": "电池接在第几路电表上（0=不知道）",
-          "reserve_switch": "Backup Reserve 开关（定时充电时关闭）"
+          "battery_leg": "电池接在第几路电表上（0=不知道）"
         }
       }
     }
@@ -55,8 +54,7 @@
           "base_load": "家庭基础负载 (W)",
           "ev_power": "电动车充电功率 (W)",
           "sunny_wh": "晴天阈值 8:30-13:30 (Wh)",
-          "battery_leg": "电池接在第几路电表上（0=不知道）",
-          "reserve_switch": "Backup Reserve 开关（定时充电时关闭）"
+          "battery_leg": "电池接在第几路电表上（0=不知道）"
         }
       }
     }
@@ -92,6 +90,9 @@
       },
       "grid_w": {
         "name": "电表功率（买电为正）"
+      },
+      "target_soc": {
+        "name": "目标电量"
       }
     }
   }

@@ -12,7 +12,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import *  # noqa: F403
-from .logic import (DirectionDetector, SurplusController, correction_factor, forecast_wh, grid_power_plan,
+from .logic import (DirectionDetector, SurplusController, correction_factor, forecast_wh, grid_plan,
                     in_window, signed_grid)
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ class Planner:
         self.listeners: list = []
         self._day = None
         self._plan_key = None
-        self._plan_power = None
+        self._plan = (0, None)  # grid window: (power, reserve target)
         self._hold = None
         self._surplus = SurplusController()
         self._pv_history: deque = deque(maxlen=360)
@@ -42,7 +42,6 @@ class Planner:
         self._net = None
         self._charge_now = 0.0
         self._reserve_sent = False  # backup reserve command sent for this charge
-        self._off_sent = None  # when "backup reserve off" was last sent in this grid window
 
     def start(self) -> None:
         self.entry.async_on_unload(
@@ -94,9 +93,10 @@ class Planner:
     def _measure(self, now, mode, soc, max_soc, pv, grid) -> None:
         """Update charge power and signed grid power on every sample."""
         charge = 0.0
-        app_charging = (in_window(now.time(), GRID_WINDOW) and soc is not None
-                        and max_soc is not None and soc < max_soc)
-        if self._surplus.charging or app_charging:
+        power, target = self._plan
+        grid_charging = (self.enabled and in_window(now.time(), GRID_WINDOW) and power > 0
+                         and soc is not None and soc < target)
+        if self._surplus.charging or grid_charging:
             charge = self._num(self.conf[CONF_POWER]) or 0.0
         ac_in = self._num(self.conf.get(CONF_AC_IN))
         ac_out = self._num(self.conf.get(CONF_AC_OUT))
@@ -130,7 +130,7 @@ class Planner:
         if None not in signs and 0 <= load <= 1500:  # learn only from measured directions
             self._base_load = 0.99 * self._base_load + 0.01 * load
 
-    def _plan_grid(self, now, mode, soc, max_soc) -> int:
+    def _plan_grid(self, now, mode, soc, max_soc) -> tuple[int, int]:
         points = self._forecast()
         past = now - timedelta(hours=2)
         actual = sum(w for at, w in self._pv_history if at >= past) * SAMPLE_SECONDS / 3600
@@ -151,7 +151,7 @@ class Planner:
         end = now.replace(hour=GRID_WINDOW[1].hour, minute=GRID_WINDOW[1].minute, second=0)
         hours = (end - now).total_seconds() / 3600
         self.data.update(correction=round(k, 2), afternoon_surplus_wh=round(pv_wh))
-        return grid_power_plan(soc, max_soc, pv_wh, hours, self.cfg)
+        return grid_plan(soc, max_soc, pv_wh, hours, self.cfg)
 
     # ---- writing -------------------------------------------------------
     async def _call(self, domain, service, data) -> bool:
@@ -161,21 +161,6 @@ class Planner:
         except Exception as err:  # keep the loop alive, retry next minute
             _LOGGER.warning("%s.%s failed: %s", domain, service, err)
             return False
-
-    async def _reserve_off(self) -> None:
-        """The app's scheduled charge only runs with backup reserve switched off."""
-        entity_id = self.conf.get(CONF_RESERVE_SWITCH)
-        if not entity_id:
-            self.data["warning"] = "no backup reserve switch configured: scheduled charge may not start"
-            return
-        now = dt_util.utcnow()
-        state = self.hass.states.get(entity_id)
-        # Always send once per window; repeat each minute while it still reads "on".
-        if self._off_sent and (now - self._off_sent < timedelta(seconds=60)
-                               or state is None or state.state != "on"):
-            return
-        if await self._call("switch", "turn_off", {"entity_id": entity_id}):
-            self._off_sent = now
 
     async def _set(self, entity_id, value, tolerance=0, force=False) -> bool:
         state = self.hass.states.get(entity_id)
@@ -199,6 +184,7 @@ class Planner:
         if self._day != now.date():
             self._day, self.mode, self._plan_key = now.date(), None, None
             self._hold = None
+            self._plan = (0, None)
             self._surplus.reset()
         pv = self._sum(self.conf[CONF_PV])
         if pv is not None:
@@ -222,9 +208,7 @@ class Planner:
         soc = self._num(self.conf[CONF_SOC])
         max_soc = self._num(self.conf[CONF_MAX_SOC])
         self.data["mode"] = mode
-        self.data.pop("warning", None)
-        if not in_window(now.time(), GRID_WINDOW):
-            self._off_sent = None
+        self.data["target_soc"] = None
         if not self.enabled or mode is None or soc is None or max_soc is None:
             self.data["status"] = "disabled" if not self.enabled else "waiting"
             self._surplus.reset()
@@ -233,18 +217,25 @@ class Planner:
             return
 
         if in_window(now.time(), GRID_WINDOW):
-            # The EcoFlow app schedule does the charging; only set the power.
-            self._reserve_sent = False
+            # Grid top-up: raise the backup reserve level to the planned target.
             self._surplus.reset()
             self._hold = None
             if self._plan_key != (now.hour, mode):
                 self._plan_key = (now.hour, mode)
-                self._plan_power = self._plan_grid(now, mode, soc, max_soc)
-            self.data.update(status="grid", target_w=self._plan_power)
-            await self._reserve_off()
-            await self._set(self.conf[CONF_POWER], self._plan_power)
+                self._plan = self._plan_grid(now, mode, soc, max_soc)
+                self._reserve_sent = False
+            power, target = self._plan
+            self.data.update(status="grid", target_w=power, target_soc=target)
+            if power:
+                await self._set(self.conf[CONF_POWER], power)
+            if not self._reserve_sent:
+                self._reserve_sent = await self._set(self.conf[CONF_RESERVE], target, force=True)
+            else:
+                await self._set(self.conf[CONF_RESERVE], target)
             return
 
+        if self._plan_key is not None and now.time() >= GRID_WINDOW[1] and self._plan[1] is not None:
+            self._plan, self._reserve_sent = (0, None), False
         power = None
         active = any(in_window(now.time(), w) for w in SURPLUS_WINDOWS[mode])
         if active and self._net is not None and soc < max_soc:
@@ -258,7 +249,7 @@ class Planner:
 
         if power is not None:
             self._hold = None
-            self.data.update(status="surplus", target_w=power)
+            self.data.update(status="surplus", target_w=power, target_soc=int(max_soc))
             await self._set(self.conf[CONF_POWER], power, tolerance=30)
             if not self._reserve_sent:
                 self._reserve_sent = await self._set(self.conf[CONF_RESERVE], max_soc, force=True)
@@ -268,7 +259,7 @@ class Planner:
             self._reserve_sent = False
             if self._hold is None:
                 self._hold = floor(soc)
-            self.data["status"] = "stopped"
+            self.data.update(status="stopped", target_soc=self._hold)
             await self._set(self.conf[CONF_RESERVE], self._hold)
 
     @callback

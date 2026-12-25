@@ -24,8 +24,7 @@
           "base_load": "House base load (W)",
           "ev_power": "EV charging power (W)",
           "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)",
-          "battery_leg": "Grid sensor number the battery is on (0 = unknown)",
-          "reserve_switch": "Backup reserve switch"
+          "battery_leg": "Grid sensor number the battery is on (0 = unknown)"
         }
       }
     }
@@ -55,8 +54,7 @@
           "base_load": "House base load (W)",
           "ev_power": "EV charging power (W)",
           "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)",
-          "battery_leg": "Grid sensor number the battery is on (0 = unknown)",
-          "reserve_switch": "Backup reserve switch"
+          "battery_leg": "Grid sensor number the battery is on (0 = unknown)"
         }
       }
     }
@@ -92,6 +90,9 @@
       },
       "grid_w": {
         "name": "Grid power (positive = import)"
+      },
+      "target_soc": {
+        "name": "Target SoC"
       }
     }
   }

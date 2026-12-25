@@ -13,10 +13,11 @@ T = datetime(2026, 12, 25, 9, 0)
 
 
 def test_grid_plan():
-    assert logic.grid_power_plan(20, 100, 0, 2, CFG) == 404
-    assert logic.grid_power_plan(30, 100, 300, 2, CFG) == 233
-    assert logic.grid_power_plan(100, 100, 0, 2, CFG) == 80
-    assert logic.grid_power_plan(0, 100, 0, 0.5, CFG) == 650
+    assert logic.grid_plan(20, 100, 0, 2, CFG) == (404, 100)
+    power, target = logic.grid_plan(30, 100, 300, 2, CFG)
+    assert power == 233 and 76 <= target <= 77
+    assert logic.grid_plan(60.5, 100, 900, 2, CFG) == (0, 60)
+    assert logic.grid_plan(0, 100, 0, 0.5, CFG) == (650, 100)
 
 
 def test_forecast_integral():

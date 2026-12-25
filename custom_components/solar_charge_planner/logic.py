@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta
 from itertools import product
-from math import floor
+from math import ceil, floor
 
 
 def in_window(now: time, window: tuple[time, time]) -> bool:
@@ -57,12 +57,19 @@ def signed_grid(readings, pv_total, charge_w, expected_load) -> float:
     return best[1] if best else sum(readings)
 
 
-def grid_power_plan(soc, max_soc, pv_wh, hours_left, cfg) -> int:
-    """Charge power for the grid window, so the battery is full today."""
+def grid_plan(soc, max_soc, pv_wh, hours_left, cfg) -> tuple[int, int]:
+    """Return (charge power W, backup reserve target %) for the grid window.
+
+    The grid only supplies what the afternoon surplus is not expected to cover.
+    A power of 0 means no grid charging is needed.
+    """
     need = max(0.0, max_soc - soc) / 100 * cfg["capacity_wh"] / cfg["efficiency"]
-    gap = max(0.0, need - pv_wh * cfg["forecast_margin"])
+    gap = need - pv_wh * cfg["forecast_margin"]
+    if gap <= 0:
+        return 0, floor(soc)
+    target = min(int(max_soc), ceil(soc + gap * cfg["efficiency"] / cfg["capacity_wh"] * 100))
     power = gap / max(hours_left, 0.25)
-    return int(min(cfg["max_power"], max(cfg["min_power"], round(power))))
+    return int(min(cfg["max_power"], max(cfg["min_power"], round(power)))), target
 
 
 class SurplusController:
