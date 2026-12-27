@@ -34,29 +34,6 @@ def correction_factor(actual_wh: float, predicted_wh: float) -> float:
     return min(1.2, max(0.3, actual_wh / predicted_wh))
 
 
-def signed_grid(readings, pv_total, charge_w, expected_load) -> float:
-    """Guess the direction of unsigned meter readings (positive = import).
-
-    Tries every sign combination and keeps the one whose implied house load is
-    closest to the expected load. This is an ESTIMATE: it can be wrong when the
-    load jumps by a large amount.
-    """
-    per_leg_pv = pv_total / max(1, len(readings))
-    best = None
-    for signs in product((1, -1), repeat=len(readings)):
-        # A leg cannot export more than it generates (50 W sensor tolerance).
-        if any(s < 0 and r > per_leg_pv + 50 for s, r in zip(signs, readings)):
-            continue
-        net = sum(s * r for s, r in zip(signs, readings))
-        load = pv_total + net - charge_w
-        if load < 0:
-            continue
-        score = abs(load - expected_load)
-        if best is None or score < best[0]:
-            best = (score, net)
-    return best[1] if best else sum(readings)
-
-
 def grid_plan(soc, max_soc, pv_wh, hours_left, cfg) -> tuple[int, int]:
     """Return (charge power W, backup reserve target %) for the grid window.
 
@@ -106,59 +83,111 @@ class SurplusController:
         return int(min(cfg["max_power"], max(cfg["min_power"], floor(surplus / 10) * 10)))
 
 
-class DirectionDetector:
-    """Direction of ONE unsigned meter leg, from how it follows generation.
+class GridEstimator:
+    """Direction of two unsigned meter legs, plus detection of a 200 V EV charger.
 
-    x = PV of this leg - battery charging on this leg.
-    Exporting: meter = x - load, so meter moves WITH x.
-    Importing: meter = load - x, so meter moves AGAINST x.
-    sign is +1 (import), -1 (export) or None (unknown).
+    Each state is (sign leg 1, sign leg 2, EV on); sign +1 = import. For each
+    state the implied house load is  pv/2 + sign*meter - EV - battery charging.
+    The right explanation keeps that load small and steady, so the cheapest
+    path through the states (Viterbi) is chosen, with a short delay.
     """
 
-    MEDIAN = 5            # samples (100 s at 20 s), removes short load pulses
-    MIN_DX = 40           # W of change needed before a comparison means anything
-    LOAD_STEP = 120       # W jump not explained by x: the load changed
-    NEAR_ZERO = 40        # W: direction can flip here
-    MAX_AGE = timedelta(minutes=15)
+    STATES = tuple(product((1, -1), (1, -1), (0, 1)))
+    LAG = 9          # samples (3 min at 20 s) before a result is fixed
+    MEDIAN = 3       # removes one-sample spikes
+    STEP = 80        # W change that may hide a direction flip
+    NEAR_ZERO = 120  # W where a direction can flip
+    EV_STEP = 200    # an EV start/stop moves BOTH legs at least this much
+    JUMP_CAP = 600   # a large appliance switching never costs more than this
+    BLOCKED = 600    # penalty for a change the readings do not support
+    EV_SWITCH = 150
+    LOAD_COST = 0.05
+    MIN_MARGIN = 25  # below this the answer is reported as unknown
 
-    def __init__(self) -> None:
-        self.sign: int | None = None
+    PULSE_W = 300       # a short jump this big on the pulse leg only ...
+    PULSE_SAMPLES = 6   # ... is ignored for up to this long (2 min at 20 s)
+
+    def __init__(self, pulse_leg: int = 0) -> None:
+        self.pulse_leg = pulse_leg  # 1 or 2: leg with a microwave etc.; 0 = none
+        self.reset()
+
+    def _skip_pulse(self, meters):
+        if self.pulse_leg not in (1, 2):
+            return meters
+        i = self.pulse_leg - 1
+        if (self._held is not None and self._held_for < self.PULSE_SAMPLES
+                and abs(meters[i] - self._held[i]) > self.PULSE_W
+                and abs(meters[1 - i] - self._held[1 - i]) < 200):
+            self._held_for += 1
+            out = list(meters)
+            out[i] = self._held[i]
+            return tuple(out)
+        self._held, self._held_for = tuple(meters), 0
+        return meters
+
+    def reset(self) -> None:
+        self._held = None
+        self._held_for = 0
         self._raw: list = []
-        self._votes: list = []
-        self._anchor = None  # (time, x, meter)
-        self._last = None    # (x, meter)
-        self._saved = None   # (sign, meter) from before a load step
+        self._recent: list = []
+        self._cost = None
+        self._loads = None
+        self._steps: list = []  # (back pointers, filtered meters, pv per leg, charge)
 
-    def update(self, now: datetime, meter: float, pv: float, charge: float = 0.0) -> int | None:
-        self._raw = (self._raw + [(pv - charge, meter)])[-self.MEDIAN:]
-        x, m = (sorted(v)[len(self._raw) // 2] for v in zip(*self._raw))
-        last, self._last = self._last, (x, m)
+    def update(self, meters, pv_legs, charge=(0.0, 0.0), ev_leg_w=800.0):
+        """Feed one sample. Returns (net W, ev_on, signs, house load, charge W) or None.
 
-        if m > pv + 50:  # cannot export more than the leg generates
-            self.sign, self._anchor = 1, (now, x, m)
-            return self.sign
-        if m < self.NEAR_ZERO:
-            self.sign, self._votes, self._anchor = None, [], None
+        All values belong to the sample LAG steps ago, so charge and net match.
+        """
+        self._raw = (self._raw + [tuple(self._skip_pulse(meters))])[-self.MEDIAN:]
+        m = tuple(sorted(v)[len(self._raw) // 2] for v in zip(*self._raw))
+        self._recent = (self._recent + [m])[-4:]
+        legs = list(zip(*self._recent))
+        step = [max(v) - min(v) for v in legs]
+        zero = [min(v) < self.NEAR_ZERO for v in legs]
+
+        loads, own = [], []
+        for s1, s2, ev in self.STATES:
+            pair = [pv_legs[i] + s * m[i] - ev * ev_leg_w - charge[i] for i, s in enumerate((s1, s2))]
+            loads.append(pair)
+            cost = sum(self.LOAD_COST * max(x, 0) + 5 * max(-x, 0) for x in pair)
+            if min(pair) < -80:
+                cost += 1e5  # impossible: negative consumption
+            own.append(cost)
+
+        if self._cost is None:
+            total = [own[j] + self.EV_SWITCH * self.STATES[j][2] for j in range(8)]
+            back = list(range(8))
+        else:
+            total, back = [], []
+            for j, new in enumerate(self.STATES):
+                options = []
+                for i, old in enumerate(self.STATES):
+                    cost = self._cost[i] + sum(
+                        min(abs(loads[j][k] - self._loads[i][k]), self.JUMP_CAP) for k in (0, 1))
+                    for k in (0, 1):
+                        if old[k] != new[k] and not (zero[k] or step[k] > self.STEP):
+                            cost += self.BLOCKED
+                    if old[2] != new[2]:
+                        cost += self.EV_SWITCH
+                        if not all(step[k] > self.EV_STEP or zero[k] for k in (0, 1)):
+                            cost += self.BLOCKED
+                    options.append(cost)
+                best = min(range(8), key=options.__getitem__)
+                back.append(best)
+                total.append(options[best] + own[j])
+        low = min(total)
+        self._cost = [c - low for c in total]
+        self._loads = loads
+        self._steps = (self._steps + [(back, m, tuple(pv_legs), tuple(charge))])[-(self.LAG + 1):]
+
+        state = min(range(8), key=self._cost.__getitem__)
+        margin = min(self._cost[j] for j in range(8) if self.STATES[j][:2] != self.STATES[state][:2])
+        for back_pointers, *_ in reversed(self._steps[1:]):
+            state = back_pointers[state]
+        if margin < self.MIN_MARGIN:
             return None
-        if last and abs((m - last[1])) - abs(x - last[0]) > self.LOAD_STEP:
-            if self._saved and abs(m - self._saved[1]) < max(60, 0.15 * m):
-                self.sign, self._saved = self._saved[0], None  # pulse ended
-            else:
-                if self.sign is not None:
-                    self._saved = (self.sign, last[1])
-                self.sign = None
-            self._votes, self._anchor = [], (now, x, m)
-            return self.sign
-        if self._anchor is None or now - self._anchor[0] > self.MAX_AGE:
-            self._anchor = (now, x, m)
-            return self.sign
-        dx, dm = x - self._anchor[1], m - self._anchor[2]
-        if abs(dx) >= self.MIN_DX:
-            ratio = dm / dx
-            if 0.6 <= abs(ratio) <= 1.4:
-                self._votes = (self._votes + [-1 if ratio > 0 else 1])[-5:]
-                total = sum(self._votes)
-                if len(self._votes) >= 3 and abs(total) >= 0.6 * len(self._votes):
-                    self.sign, self._saved = (1 if total > 0 else -1), None
-            self._anchor = (now, x, m)
-        return self.sign
+        _, m, pv_legs, charge = self._steps[0]
+        s1, s2, ev = self.STATES[state]
+        net = s1 * m[0] + s2 * m[1]
+        return net, bool(ev), (s1, s2), sum(pv_legs) + net - ev * 2 * ev_leg_w - sum(charge), sum(charge)

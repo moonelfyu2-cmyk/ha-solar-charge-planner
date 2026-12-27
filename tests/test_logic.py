@@ -25,12 +25,6 @@ def test_forecast_integral():
     assert logic.forecast_wh(points, T, T + timedelta(hours=1)) == 1000
 
 
-def test_signed_grid():
-    assert logic.signed_grid([150, 150], 0, 0, 300) == 300      # night: import
-    assert logic.signed_grid([500, 500], 1300, 0, 300) == -1000  # export
-    assert logic.signed_grid([800, 800], 200, 0, 1900) == 1600   # import
-
-
 def test_hysteresis():
     c = logic.SurplusController()
     assert c.update(T, 400, CFG) is None
@@ -39,28 +33,29 @@ def test_hysteresis():
     assert c.update(T + timedelta(minutes=9), 0, CFG) is None
 
 
-def run_detector(meter_of_pv, spikes=()):
-    import random
-    random.seed(1)
-    d = logic.DirectionDetector()
-    seen = []
-    for i in range(180):  # one hour at 20 s, PV per leg rising 200 -> 740 W
-        pv = 200 + 3 * i
-        m = meter_of_pv(pv) + random.uniform(-10, 10) + (900 if i in spikes else 0)
-        seen.append(d.update(T + timedelta(seconds=20 * i), abs(m), pv))
-    return seen
 
 
-def test_detects_export_and_import():
-    assert run_detector(lambda pv: pv - 60)[-1] == -1
-    assert run_detector(lambda pv: 900 - pv)[-1] == 1
+def feed(samples):
+    e = logic.GridEstimator()
+    return [e.update((abs(a), abs(b)), (pv, pv)) for a, b, pv in samples]
 
 
-def test_short_load_pulses_are_filtered():
-    seen = run_detector(lambda pv: pv - 60, spikes={60, 61, 100, 140})
-    assert set(seen[60:]) == {-1}
+def test_night_is_import():
+    out = feed([(60, 50, 0)] * 30)
+    assert out[-1][0] == 110 and not out[-1][1]
 
 
-def test_long_load_step_is_not_trusted():
-    seen = run_detector(lambda pv: pv - 60, spikes=set(range(90, 120)))
-    assert seen[89] == -1 and seen[100] != -1 and seen[-1] == -1
+def test_export_then_ev_start_and_stop():
+    # load 100 W per leg, PV 1000 W per leg; EV adds 800 W per leg
+    samples = [(100, 100, 0)] * 10 + [(100 - 10 * i, 100 - 10 * i, 20 * i) for i in range(50)]
+    samples += [(-900, -900, 1000)] * 20 + [(-100, -100, 1000)] * 30 + [(-900, -900, 1000)] * 30
+    out = feed(samples)
+    assert out[75][0] == -1800 and not out[75][1]
+    assert out[105][0] == -200 and out[105][1]
+    assert out[-1][0] == -1800 and not out[-1][1]
+
+
+def test_short_pulse_on_one_leg_is_ignored():
+    e = logic.GridEstimator(pulse_leg=1)
+    out = [e.update((60 + (1000 if 20 <= i < 23 else 0), 50), (0, 0)) for i in range(45)]
+    assert all(x[0] == 110 for x in out if x)

@@ -1,17 +1,12 @@
 from datetime import time
 
 DOMAIN = "solar_charge_planner"
-PLATFORMS = ["select", "switch", "sensor"]
+PLATFORMS = ["switch", "sensor"]
 
 # (start, end) windows. Edit here to change the daily schedule.
-DECIDE_AT = time(7, 0)
-SUN_WINDOW = (time(8, 30), time(13, 30))  # forecast window used to pick the mode
+START_AT = time(7, 0)  # no commands before this
 GRID_WINDOW = (time(11, 0), time(13, 0))  # grid top-up through the backup reserve level
-SURPLUS_WINDOWS = {
-    "sunny": [(time(7, 30), time(8, 30)), (time(13, 30), time(15, 30))],
-    "cloudy": [(time(7, 30), time(11, 0)), (time(13, 0), time(15, 30))],
-}
-EV_WINDOWS = {"sunny": (time(8, 30), time(13, 30)), "cloudy": (time(11, 0), time(13, 0))}
+SURPLUS_WINDOWS = [(time(7, 30), time(11, 0)), (time(13, 0), time(15, 30))]
 
 # Required entities (single), power sensors (multiple), optional entities
 CONF_SOC = "soc"
@@ -24,7 +19,6 @@ CONF_FORECAST = "forecast"
 CONF_SIGNED = "grid_signed"
 CONF_AC_IN = "ac_in"
 CONF_AC_OUT = "ac_out"
-CONF_NOTIFY = "notify_service"
 CONF_BATTERY_LEG = "battery_leg"
 
 SAMPLE_SECONDS = 20
@@ -38,6 +32,6 @@ DEFAULTS = {
     "start_surplus": 150,
     "base_load": 120,
     "ev_power": 1600,
-    "sunny_wh": 6000,
+    "pulse_leg": 1,  # grid sensor with short high-power pulses (microwave), 0 = none
     "battery_leg": 1,  # which grid sensor (1, 2) the battery is on, 0 = unknown
 }

@@ -14,7 +14,6 @@
           "forecast": "今天的发电预报（带 watts 属性）",
           "ac_in": "电池 AC 输入功率",
           "ac_out": "电池 AC 输出功率",
-          "notify_service": "通知服务（notify.xxx）",
           "capacity_wh": "电池容量 (Wh)",
           "efficiency": "充电效率",
           "forecast_margin": "预报余量系数",
@@ -22,9 +21,9 @@
           "max_power": "最高充电功率 (W)",
           "start_surplus": "开始充电所需余电 (W)",
           "base_load": "家庭基础负载 (W)",
-          "ev_power": "电动车充电功率 (W)",
-          "sunny_wh": "晴天阈值 8:30-13:30 (Wh)",
-          "battery_leg": "电池接在第几路电表上（0=不知道）"
+          "ev_power": "200V 大负载功率 (W)",
+          "battery_leg": "电池接在第几路电表上（0=不知道）",
+          "pulse_leg": "微波炉在第几路电表上（过滤短脉冲，0=不过滤）"
         }
       }
     }
@@ -44,7 +43,6 @@
           "forecast": "今天的发电预报（带 watts 属性）",
           "ac_in": "电池 AC 输入功率",
           "ac_out": "电池 AC 输出功率",
-          "notify_service": "通知服务（notify.xxx）",
           "capacity_wh": "电池容量 (Wh)",
           "efficiency": "充电效率",
           "forecast_margin": "预报余量系数",
@@ -52,9 +50,9 @@
           "max_power": "最高充电功率 (W)",
           "start_surplus": "开始充电所需余电 (W)",
           "base_load": "家庭基础负载 (W)",
-          "ev_power": "电动车充电功率 (W)",
-          "sunny_wh": "晴天阈值 8:30-13:30 (Wh)",
-          "battery_leg": "电池接在第几路电表上（0=不知道）"
+          "ev_power": "200V 大负载功率 (W)",
+          "battery_leg": "电池接在第几路电表上（0=不知道）",
+          "pulse_leg": "微波炉在第几路电表上（过滤短脉冲，0=不过滤）"
         }
       }
     }
@@ -65,22 +63,9 @@
         "name": "启用"
       }
     },
-    "select": {
-      "mode": {
-        "name": "模式",
-        "state": {
-          "auto": "自动",
-          "sunny": "晴天",
-          "cloudy": "阴天"
-        }
-      }
-    },
     "sensor": {
       "status": {
         "name": "状态"
-      },
-      "mode": {
-        "name": "当前模式"
       },
       "target_w": {
         "name": "目标功率"
@@ -93,6 +78,9 @@
       },
       "target_soc": {
         "name": "目标电量"
+      },
+      "ev_w": {
+        "name": "200V 大负载（电动车/空调，识别）"
       }
     }
   }

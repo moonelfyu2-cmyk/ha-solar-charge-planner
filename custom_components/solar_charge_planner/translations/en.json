@@ -14,7 +14,6 @@
           "forecast": "Solar forecast today (with watts attribute)",
           "ac_in": "Battery AC input power",
           "ac_out": "Battery AC output power",
-          "notify_service": "Notify service (notify.xxx)",
           "capacity_wh": "Capacity (Wh)",
           "efficiency": "Charging efficiency",
           "forecast_margin": "Forecast margin",
@@ -22,9 +21,9 @@
           "max_power": "Maximum charge power (W)",
           "start_surplus": "Surplus needed to start (W)",
           "base_load": "House base load (W)",
-          "ev_power": "EV charging power (W)",
-          "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)",
-          "battery_leg": "Grid sensor number the battery is on (0 = unknown)"
+          "ev_power": "200 V load size (W)",
+          "battery_leg": "Grid sensor number the battery is on (0 = unknown)",
+          "pulse_leg": "Grid sensor number with microwave pulses (0 = none)"
         }
       }
     }
@@ -44,7 +43,6 @@
           "forecast": "Solar forecast today (with watts attribute)",
           "ac_in": "Battery AC input power",
           "ac_out": "Battery AC output power",
-          "notify_service": "Notify service (notify.xxx)",
           "capacity_wh": "Capacity (Wh)",
           "efficiency": "Charging efficiency",
           "forecast_margin": "Forecast margin",
@@ -52,9 +50,9 @@
           "max_power": "Maximum charge power (W)",
           "start_surplus": "Surplus needed to start (W)",
           "base_load": "House base load (W)",
-          "ev_power": "EV charging power (W)",
-          "sunny_wh": "Sunny threshold 8:30-13:30 (Wh)",
-          "battery_leg": "Grid sensor number the battery is on (0 = unknown)"
+          "ev_power": "200 V load size (W)",
+          "battery_leg": "Grid sensor number the battery is on (0 = unknown)",
+          "pulse_leg": "Grid sensor number with microwave pulses (0 = none)"
         }
       }
     }
@@ -65,22 +63,9 @@
         "name": "Enabled"
       }
     },
-    "select": {
-      "mode": {
-        "name": "Mode",
-        "state": {
-          "auto": "Auto",
-          "sunny": "Sunny",
-          "cloudy": "Cloudy"
-        }
-      }
-    },
     "sensor": {
       "status": {
         "name": "Status"
-      },
-      "mode": {
-        "name": "Mode in use"
       },
       "target_w": {
         "name": "Target power"
@@ -93,6 +78,9 @@
       },
       "target_soc": {
         "name": "Target SoC"
+      },
+      "ev_w": {
+        "name": "200 V load (EV / air conditioner, detected)"
       }
     }
   }

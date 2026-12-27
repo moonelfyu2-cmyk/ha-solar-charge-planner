@@ -5,8 +5,8 @@ from .const import DOMAIN
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([StatusSensor(entry), ValueSensor(entry, "mode"), ValueSensor(entry, "target_soc", "%")] +
-                       [ValueSensor(entry, k, "W") for k in ("target_w", "surplus_w", "grid_w")])
+    async_add_entities([StatusSensor(entry), ValueSensor(entry, "target_soc", "%")] +
+                       [ValueSensor(entry, k, "W") for k in ("target_w", "surplus_w", "grid_w", "ev_w")])
 
 
 class StatusSensor(SensorEntity):

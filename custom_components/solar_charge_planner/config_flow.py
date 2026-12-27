@@ -28,7 +28,6 @@ def _schema(cur: dict) -> vol.Schema:
         key(vol.Required, CONF_FORECAST): _entity("sensor"),
         key(vol.Optional, CONF_AC_IN): _entity("sensor"),
         key(vol.Optional, CONF_AC_OUT): _entity("sensor"),
-        key(vol.Optional, CONF_NOTIFY): selector.TextSelector(),
     }
     for name, default in DEFAULTS.items():
         fields[vol.Required(name, default=cur.get(name, default))] = vol.Coerce(type(default))
@@ -53,7 +52,7 @@ class PlannerOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if user_input is not None:
             # Optional fields cleared by the user must not fall back to old data.
-            for name in (CONF_AC_IN, CONF_AC_OUT, CONF_NOTIFY):
+            for name in (CONF_AC_IN, CONF_AC_OUT):
                 user_input.setdefault(name, None)
             return self.async_create_entry(data=user_input)
         current = {**self.config_entry.data, **self.config_entry.options}
